@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
@@ -24,6 +25,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -52,7 +54,21 @@ class OverlayService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    companion object {
+        const val ACTION_SHOW = "com.fanzx.floatai.SHOW"
+        const val ACTION_STOP = "com.fanzx.floatai.STOP"
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+        } else if (::root.isInitialized) {
+            root.visibility = View.VISIBLE
+        }
+        return START_NOT_STICKY
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -75,9 +91,20 @@ class OverlayService : Service() {
         nm.createNotificationChannel(
             NotificationChannel("overlay", "Overlay", NotificationManager.IMPORTANCE_MIN)
         )
+        fun pending(action: String) = PendingIntent.getService(
+            this,
+            action.hashCode(),
+            Intent(this, OverlayService::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val show = pending(ACTION_SHOW)
         return Notification.Builder(this, "overlay")
             .setContentTitle("FloatAI is running")
+            .setContentText("Tap to show the bubble")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentIntent(show)
+            .addAction(android.R.drawable.ic_menu_view, "Show", show)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", pending(ACTION_STOP))
             .build()
     }
 
@@ -124,6 +151,7 @@ class OverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             addView(badge, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(label("\u2013") { setExpanded(false) })
+            addView(label("hide") { hideBubble() })
             addView(label("\u2715") { stopSelf() })
         }
 
@@ -169,17 +197,24 @@ class OverlayService : Service() {
             addView(panel)
         }
 
-        attachDrag(bubble) { setExpanded(true) }
+        attachDrag(bubble, { setExpanded(true) }, { hideBubble() })
         attachDrag(header, null)
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachDrag(view: View, onTap: (() -> Unit)?) {
+    private fun attachDrag(view: View, onTap: (() -> Unit)?, onLong: (() -> Unit)? = null) {
         var startX = 0
         var startY = 0
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var longFired = false
+        val longPress = Runnable {
+            if (!moved) {
+                longFired = true
+                onLong?.invoke()
+            }
+        }
         view.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -188,21 +223,36 @@ class OverlayService : Service() {
                     touchX = e.rawX
                     touchY = e.rawY
                     moved = false
+                    longFired = false
+                    if (onLong != null) ui.postDelayed(longPress, 600)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (e.rawX - touchX).toInt()
                     val dy = (e.rawY - touchY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        moved = true
+                        ui.removeCallbacks(longPress)
+                    }
                     if (moved) {
                         params.x = startX + dx
                         params.y = startY + dy
                         wm.updateViewLayout(root, params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) onTap?.invoke()
+                MotionEvent.ACTION_UP -> {
+                    ui.removeCallbacks(longPress)
+                    if (!moved && !longFired) onTap?.invoke()
+                }
+                MotionEvent.ACTION_CANCEL -> ui.removeCallbacks(longPress)
             }
             true
         }
+    }
+
+    private fun hideBubble() {
+        if (panel.visibility == View.VISIBLE) setExpanded(false)
+        root.visibility = View.GONE
+        Toast.makeText(this, "Bubble hidden. Restore it from the notification.", Toast.LENGTH_LONG).show()
     }
 
     private fun setExpanded(on: Boolean) {

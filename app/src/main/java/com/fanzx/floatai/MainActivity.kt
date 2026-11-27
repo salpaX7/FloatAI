@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.InputType
 import android.widget.Button
@@ -102,6 +103,10 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != pickModel || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }.orEmpty()
+        val template = if (name.contains("qwen", ignoreCase = true)) "chatml" else "gemma"
+        getSharedPreferences("cfg", MODE_PRIVATE).edit().putString("template", template).apply()
         refresh("Copying model, wait...")
         thread {
             val msg = try {
@@ -123,6 +128,7 @@ class MainActivity : Activity() {
     private fun refresh(note: String) {
         val m = File(filesDir, AiEngine.MODEL_FILE)
         val modelInfo = if (m.exists()) "${m.length() / 1_000_000} MB" else "none"
-        status.text = "Overlay permission: ${Settings.canDrawOverlays(this)}\nLocal model: $modelInfo\n$note"
+        val template = getSharedPreferences("cfg", MODE_PRIVATE).getString("template", "gemma")
+        status.text = "Overlay permission: ${Settings.canDrawOverlays(this)}\nLocal model: $modelInfo ($template)\n$note"
     }
 }

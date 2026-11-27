@@ -105,6 +105,17 @@ class AiEngine(private val ctx: Context) {
         raw.take(200)
     }
 
+    private fun gemma(turns: List<Pair<String, String>>) =
+        turns.takeLast(4).joinToString("") { (role, text) ->
+            "<start_of_turn>$role\n$text<end_of_turn>\n"
+        } + "<start_of_turn>model\n"
+
+    private fun chatml(turns: List<Pair<String, String>>) =
+        turns.takeLast(4).joinToString("") { (role, text) ->
+            val r = if (role == "model") "assistant" else role
+            "<|im_start|>$r\n$text<|im_end|>\n"
+        } + "<|im_start|>assistant\n"
+
     private fun local(turns: List<Pair<String, String>>): Result {
         val file = File(ctx.filesDir, MODEL_FILE)
         if (!file.exists()) {
@@ -119,9 +130,7 @@ class AiEngine(private val ctx: Context) {
                     .setPreferredBackend(LlmInference.Backend.CPU)
                     .build()
             ).also { local = it }
-            val prompt = turns.takeLast(4).joinToString("") { (role, text) ->
-                "<start_of_turn>$role\n$text<end_of_turn>\n"
-            } + "<start_of_turn>model\n"
+            val prompt = if (prefs.getString("template", "gemma") == "chatml") chatml(turns) else gemma(turns)
             Result(llm.generateResponse(prompt).trim(), true, true)
         } catch (t: Throwable) {
             Result("Local model failed: ${t.message}", true, false)
